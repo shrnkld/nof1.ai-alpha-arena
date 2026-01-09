@@ -69,29 +69,49 @@ def _get_list(name: str, default: list[str] | None = None) -> list[str] | None:
 
 
 CONFIG = {
+    # Trading Backend Selection
+    "trading_backend": _get_env("TRADING_BACKEND", "hyperliquid"),  # hyperliquid, solana, ethereum, base, arbitrum
+    
     # API keys - not required during module import (checked when bot starts)
     "taapi_api_key": _get_env("TAAPI_API_KEY"),
     "hyperliquid_private_key": _get_env("HYPERLIQUID_PRIVATE_KEY") or _get_env("LIGHTER_PRIVATE_KEY"),
     "mnemonic": _get_env("MNEMONIC"),
+    
     # Hyperliquid network/base URL overrides
     "hyperliquid_base_url": _get_env("HYPERLIQUID_BASE_URL"),
     "hyperliquid_network": _get_env("HYPERLIQUID_NETWORK", "mainnet"),
+    
+    # Solana Configuration
+    "solana_rpc_url": _get_env("SOLANA_RPC_URL", "https://api.mainnet-beta.solana.com"),
+    "solana_private_key": _get_env("SOLANA_PRIVATE_KEY"),
+    "solana_network": _get_env("SOLANA_NETWORK", "mainnet"),  # mainnet or devnet
+    "solana_dex_preference": _get_env("SOLANA_DEX_PREFERENCE", "jupiter"),  # jupiter, raydium, or auto
+    
+    # Solana Transaction Settings
+    "solana_slippage_bps": _get_int("SOLANA_SLIPPAGE_BPS", 50),  # 0.5% default slippage
+    "solana_priority_fee_lamports": _get_int("SOLANA_PRIORITY_FEE_LAMPORTS", 10000),
+    "solana_compute_unit_limit": _get_int("SOLANA_COMPUTE_UNIT_LIMIT", 200000),
+    
     # LLM via OpenRouter
     "openrouter_api_key": _get_env("OPENROUTER_API_KEY"),
     "openrouter_base_url": _get_env("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"),
     "openrouter_referer": _get_env("OPENROUTER_REFERER"),
     "openrouter_app_title": _get_env("OPENROUTER_APP_TITLE", "trading-agent"),
     "llm_model": _get_env("LLM_MODEL", "x-ai/grok-4"),
+    
     # Reasoning tokens
     "reasoning_enabled": _get_bool("REASONING_ENABLED", False),
     "reasoning_effort": _get_env("REASONING_EFFORT", "high"),
+    
     # Provider routing
     "provider_config": _get_json("PROVIDER_CONFIG"),
     "provider_quantizations": _get_list("PROVIDER_QUANTIZATIONS"),
+    
     # Runtime controls via env
     "assets": _get_env("ASSETS"),  # e.g., "BTC ETH SOL" or "BTC,ETH,SOL"
     "interval": _get_env("INTERVAL"),  # e.g., "5m", "1h"
     "trading_mode": _get_env("TRADING_MODE", "auto"),  # manual or auto
+    
     # API server
     "api_host": _get_env("API_HOST", "0.0.0.0"),
     "api_port": _get_env("APP_PORT") or _get_env("API_PORT") or "3000",

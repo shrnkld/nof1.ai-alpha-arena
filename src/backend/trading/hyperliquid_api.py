@@ -11,6 +11,8 @@ import logging
 import aiohttp
 from typing import TYPE_CHECKING
 from src.backend.config_loader import CONFIG
+from src.backend.trading.base_trading_api import BaseTradingAPI
+from src.backend.trading.types import OrderResult
 from hyperliquid.exchange import Exchange
 from hyperliquid.info import Info
 from hyperliquid.utils import constants  # For MAINNET/TESTNET
@@ -31,12 +33,15 @@ if TYPE_CHECKING:
 else:
     Account = _Account
 
-class HyperliquidAPI:
+class HyperliquidAPI(BaseTradingAPI):
     """Facade around Hyperliquid SDK clients with async convenience methods.
 
     The class owns wallet credentials, connection configuration, and provides
     coroutine helpers that keep retry semantics and logging consistent across
     the trading agent.
+    
+    Inherits from BaseTradingAPI to provide a consistent interface across
+    all trading backends.
     """
 
     def __init__(self):
@@ -165,33 +170,81 @@ class HyperliquidAPI:
                 return round(amount, decimals)
         return round(amount, 8)
 
-    async def place_buy_order(self, asset, amount, slippage=0.01):
+    async def place_buy_order(self, asset, amount, slippage=0.01, **kwargs):
         """Submit a market buy order with exchange-side rounding and retry logic.
 
         Args:
             asset: Market symbol to open.
             amount: Contract size to open before rounding.
             slippage: Maximum acceptable slippage expressed as a decimal.
+            **kwargs: Additional backend-specific parameters (unused for Hyperliquid)
 
         Returns:
-            Raw SDK response from :meth:`Exchange.market_open`.
+            OrderResult with execution details
         """
         amount = self.round_size(asset, amount)
-        return await self._retry(lambda: self.exchange.market_open(asset, True, amount, None, slippage))
+        try:
+            result = await self._retry(lambda: self.exchange.market_open(asset, True, amount, None, slippage))
+            
+            # Extract order ID from result
+            order_id = None
+            oids = self.extract_oids(result)
+            if oids:
+                order_id = oids[0]
+            
+            # Get filled price
+            filled_price = await self.get_current_price(asset)
+            
+            return OrderResult(
+                success=True,
+                order_id=order_id,
+                filled_price=filled_price,
+                filled_amount=amount
+            )
+        except Exception as e:
+            logging.error(f"Buy order failed for {asset}: {e}")
+            return OrderResult(
+                success=False,
+                error=str(e)
+            )
 
-    async def place_sell_order(self, asset, amount, slippage=0.01):
+    async def place_sell_order(self, asset, amount, slippage=0.01, **kwargs):
         """Submit a market sell order with exchange-side rounding and retry logic.
 
         Args:
             asset: Market symbol to open.
             amount: Contract size to open before rounding.
             slippage: Maximum acceptable slippage expressed as a decimal.
+            **kwargs: Additional backend-specific parameters (unused for Hyperliquid)
 
         Returns:
-            Raw SDK response from :meth:`Exchange.market_open`.
+            OrderResult with execution details
         """
         amount = self.round_size(asset, amount)
-        return await self._retry(lambda: self.exchange.market_open(asset, False, amount, None, slippage))
+        try:
+            result = await self._retry(lambda: self.exchange.market_open(asset, False, amount, None, slippage))
+            
+            # Extract order ID from result
+            order_id = None
+            oids = self.extract_oids(result)
+            if oids:
+                order_id = oids[0]
+            
+            # Get filled price
+            filled_price = await self.get_current_price(asset)
+            
+            return OrderResult(
+                success=True,
+                order_id=order_id,
+                filled_price=filled_price,
+                filled_amount=amount
+            )
+        except Exception as e:
+            logging.error(f"Sell order failed for {asset}: {e}")
+            return OrderResult(
+                success=False,
+                error=str(e)
+            )
 
     async def place_take_profit(self, asset, is_buy, amount, tp_price):
         """Create a reduce-only trigger order that executes a take-profit exit.
@@ -204,11 +257,31 @@ class HyperliquidAPI:
             tp_price: Trigger price for the take-profit order.
 
         Returns:
-            Raw SDK response from `Exchange.order`.
+            OrderResult with order details
         """
         amount = self.round_size(asset, amount)
         order_type = {"trigger": {"triggerPx": tp_price, "isMarket": True, "tpsl": "tp"}}
-        return await self._retry(lambda: self.exchange.order(asset, not is_buy, amount, tp_price, order_type, True))
+        try:
+            result = await self._retry(lambda: self.exchange.order(asset, not is_buy, amount, tp_price, order_type, True))
+            
+            # Extract order ID from result
+            order_id = None
+            oids = self.extract_oids(result)
+            if oids:
+                order_id = oids[0]
+            
+            return OrderResult(
+                success=True,
+                order_id=order_id,
+                filled_price=tp_price,
+                filled_amount=amount
+            )
+        except Exception as e:
+            logging.error(f"Take profit order failed for {asset}: {e}")
+            return OrderResult(
+                success=False,
+                error=str(e)
+            )
 
     async def place_stop_loss(self, asset, is_buy, amount, sl_price):
         """Create a reduce-only trigger order that executes a stop-loss exit.
@@ -221,11 +294,31 @@ class HyperliquidAPI:
             sl_price: Trigger price for the stop-loss order.
 
         Returns:
-            Raw SDK response from `Exchange.order`.
+            OrderResult with order details
         """
         amount = self.round_size(asset, amount)
         order_type = {"trigger": {"triggerPx": sl_price, "isMarket": True, "tpsl": "sl"}}
-        return await self._retry(lambda: self.exchange.order(asset, not is_buy, amount, sl_price, order_type, True))
+        try:
+            result = await self._retry(lambda: self.exchange.order(asset, not is_buy, amount, sl_price, order_type, True))
+            
+            # Extract order ID from result
+            order_id = None
+            oids = self.extract_oids(result)
+            if oids:
+                order_id = oids[0]
+            
+            return OrderResult(
+                success=True,
+                order_id=order_id,
+                filled_price=sl_price,
+                filled_amount=amount
+            )
+        except Exception as e:
+            logging.error(f"Stop loss order failed for {asset}: {e}")
+            return OrderResult(
+                success=False,
+                error=str(e)
+            )
 
     async def cancel_order(self, asset, oid):
         """Cancel a single order by identifier for a given asset.
