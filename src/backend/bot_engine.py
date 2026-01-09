@@ -16,7 +16,7 @@ from src.backend.agent.decision_maker import TradingAgent
 from src.backend.config_loader import CONFIG
 from src.backend.indicators.taapi_client import TAAPIClient
 from src.backend.models.trade_proposal import TradeProposal
-from src.backend.trading.hyperliquid_api import HyperliquidAPI
+from src.backend.trading.factory import TradingBackendFactory
 from src.backend.utils.prompt_utils import json_default
 
 
@@ -83,7 +83,12 @@ class TradingBotEngine:
 
         # Initialize trading components
         self.taapi = TAAPIClient()
-        self.hyperliquid = HyperliquidAPI()
+        
+        # Use factory to create trading backend based on config
+        backend_type = CONFIG.get("trading_backend", "hyperliquid")
+        self.logger.info(f"Initializing trading backend: {backend_type}")
+        self.trading_api = TradingBackendFactory.create_backend(backend_type)
+        
         self.agent = TradingAgent()
 
         # Bot state
@@ -122,7 +127,7 @@ class TradingBotEngine:
 
         # Get initial account value
         try:
-            user_state = await self.hyperliquid.get_user_state()
+            user_state = await self.trading_api.get_user_state()
             self.initial_account_value = user_state.get('total_value', 0.0)
             if self.initial_account_value == 0.0:
                 self.initial_account_value = user_state.get('balance', 10000.0)
@@ -164,7 +169,7 @@ class TradingBotEngine:
 
                 try:
                     # ===== PHASE 1: Fetch Account State =====
-                    state = await self.hyperliquid.get_user_state()
+                    state = await self.trading_api.get_user_state()
                     balance = state['balance']
                     total_value = state['total_value']
 
@@ -187,7 +192,7 @@ class TradingBotEngine:
                     for pos in state['positions']:
                         symbol = pos.get('coin')
                         try:
-                            current_price = await self.hyperliquid.get_current_price(symbol)
+                            current_price = await self.trading_api.get_current_price(symbol)
                             enriched_positions.append({
                                 'symbol': symbol,
                                 'quantity': float(pos.get('szi', 0) or 0),
@@ -206,7 +211,7 @@ class TradingBotEngine:
                     recent_diary = self._load_recent_diary(limit=10)
 
                     # ===== PHASE 4: Fetch Open Orders =====
-                    open_orders_raw = await self.hyperliquid.get_open_orders()
+                    open_orders_raw = await self.trading_api.get_open_orders()
                     open_orders = []
                     for o in open_orders_raw:
                         order_type_obj = o.get('orderType', {})
@@ -235,7 +240,7 @@ class TradingBotEngine:
                     await self._reconcile_active_trades(state['positions'], open_orders_raw)
 
                     # ===== PHASE 6: Fetch Recent Fills =====
-                    fills_raw = await self.hyperliquid.get_recent_fills(limit=50)
+                    fills_raw = await self.trading_api.get_recent_fills(limit=50)
                     recent_fills = []
                     for fill in fills_raw[-20:]:
                         ts = fill.get('time')
@@ -271,7 +276,7 @@ class TradingBotEngine:
                     for idx, asset in enumerate(self.assets):
                         try:
                             # Current price
-                            current_price = await self.hyperliquid.get_current_price(asset)
+                            current_price = await self.trading_api.get_current_price(asset)
 
                             # Store price history
                             self.price_history[asset].append({
@@ -280,8 +285,8 @@ class TradingBotEngine:
                             })
 
                             # Open interest and funding
-                            oi = await self.hyperliquid.get_open_interest(asset)
-                            funding = await self.hyperliquid.get_funding_rate(asset)
+                            oi = await self.trading_api.get_open_interest(asset)
+                            funding = await self.trading_api.get_funding_rate(asset)
 
                             # Fetch all indicators using bulk endpoint (2 requests instead of 10)
                             # Note: fetch_asset_indicators() already includes 15s delay between 5m and interval requests
@@ -418,7 +423,7 @@ class TradingBotEngine:
                             # MANUAL MODE: Create proposal instead of executing
                             if self.trading_mode == "manual":
                                 try:
-                                    current_price = await self.hyperliquid.get_current_price(asset)
+                                    current_price = await self.trading_api.get_current_price(asset)
                                     size = allocation / current_price if current_price > 0 else 0
                                     
                                     # Calculate risk/reward
@@ -459,21 +464,21 @@ class TradingBotEngine:
                             
                             # AUTO MODE: Execute immediately (original behavior)
                             try:
-                                current_price = await self.hyperliquid.get_current_price(asset)
+                                current_price = await self.trading_api.get_current_price(asset)
                                 amount = allocation / current_price if current_price > 0 else 0
 
                                 if amount > 0:
                                     # Place market order
                                     if action == 'buy':
-                                        order_result = await self.hyperliquid.place_buy_order(asset, amount)
+                                        order_result = await self.trading_api.place_buy_order(asset, amount)
                                     else:
-                                        order_result = await self.hyperliquid.place_sell_order(asset, amount)
+                                        order_result = await self.trading_api.place_sell_order(asset, amount)
 
                                     self.logger.info(f"Executed {action} {asset}: {amount:.6f} @ {current_price}")
 
                                     # Wait and check fills
                                     await asyncio.sleep(1)
-                                    recent_fills_check = await self.hyperliquid.get_recent_fills(limit=5)
+                                    recent_fills_check = await self.trading_api.get_recent_fills(limit=5)
                                     filled = any(
                                         f.get('coin') == asset and
                                         abs(float(f.get('sz', 0)) - amount) < 0.0001
@@ -487,11 +492,10 @@ class TradingBotEngine:
                                     if tp_price:
                                         try:
                                             is_buy = (action == 'buy')
-                                            tp_order = await self.hyperliquid.place_take_profit(
+                                            tp_result = await self.trading_api.place_take_profit(
                                                 asset, is_buy, amount, tp_price
                                             )
-                                            oids = self.hyperliquid.extract_oids(tp_order)
-                                            tp_oid = oids[0] if oids else None
+                                            tp_oid = tp_result.order_id if tp_result.success else None
                                             self.logger.info(f"Placed TP order for {asset} @ {tp_price}")
                                         except Exception as e:
                                             self.logger.error(f"Failed to place TP: {e}")
@@ -499,11 +503,10 @@ class TradingBotEngine:
                                     if sl_price:
                                         try:
                                             is_buy = (action == 'buy')
-                                            sl_order = await self.hyperliquid.place_stop_loss(
+                                            sl_result = await self.trading_api.place_stop_loss(
                                                 asset, is_buy, amount, sl_price
                                             )
-                                            oids = self.hyperliquid.extract_oids(sl_order)
-                                            sl_oid = oids[0] if oids else None
+                                            sl_oid = sl_result.order_id if sl_result.success else None
                                             self.logger.info(f"Placed SL order for {asset} @ {sl_price}")
                                         except Exception as e:
                                             self.logger.error(f"Failed to place SL: {e}")
@@ -700,7 +703,7 @@ class TradingBotEngine:
         """
         try:
             # Cancel all orders for this asset
-            await self.hyperliquid.cancel_all_orders(asset)
+            await self.trading_api.cancel_all_orders(asset)
 
             # Find position
             for pos in self.state.positions:
@@ -709,9 +712,9 @@ class TradingBotEngine:
                     if quantity > 0:
                         # Close position (reverse direction)
                         if pos['quantity'] > 0:  # Long position
-                            await self.hyperliquid.place_sell_order(asset, quantity)
+                            await self.trading_api.place_sell_order(asset, quantity)
                         else:  # Short position
-                            await self.hyperliquid.place_buy_order(asset, quantity)
+                            await self.trading_api.place_buy_order(asset, quantity)
 
                         # Remove from active trades
                         self.active_trades = [
@@ -821,7 +824,7 @@ class TradingBotEngine:
             self.logger.info(f"Executing proposal: {proposal.action.upper()} {proposal.asset}")
             
             # Get fresh price
-            current_price = await self.hyperliquid.get_current_price(proposal.asset)
+            current_price = await self.trading_api.get_current_price(proposal.asset)
             amount = proposal.size
             
             if amount <= 0:
@@ -829,9 +832,9 @@ class TradingBotEngine:
             
             # Place market order
             if proposal.action == 'buy':
-                order_result = await self.hyperliquid.place_buy_order(proposal.asset, amount)
+                order_result = await self.trading_api.place_buy_order(proposal.asset, amount)
             elif proposal.action == 'sell':
-                order_result = await self.hyperliquid.place_sell_order(proposal.asset, amount)
+                order_result = await self.trading_api.place_sell_order(proposal.asset, amount)
             else:
                 raise ValueError(f"Invalid action: {proposal.action}")
             
@@ -839,7 +842,7 @@ class TradingBotEngine:
             
             # Wait and check fills
             await asyncio.sleep(1)
-            recent_fills = await self.hyperliquid.get_recent_fills(limit=5)
+            recent_fills = await self.trading_api.get_recent_fills(limit=5)
             filled = any(
                 f.get('coin') == proposal.asset and
                 abs(float(f.get('sz', 0)) - amount) < 0.0001
@@ -853,11 +856,10 @@ class TradingBotEngine:
             if proposal.tp_price:
                 try:
                     is_buy = (proposal.action == 'buy')
-                    tp_order = await self.hyperliquid.place_take_profit(
+                    tp_result = await self.trading_api.place_take_profit(
                         proposal.asset, is_buy, amount, proposal.tp_price
                     )
-                    oids = self.hyperliquid.extract_oids(tp_order)
-                    tp_oid = oids[0] if oids else None
+                    tp_oid = tp_result.order_id if tp_result.success else None
                     self.logger.info(f"Placed TP order @ {proposal.tp_price}")
                 except Exception as e:
                     self.logger.error(f"Failed to place TP: {e}")
@@ -865,11 +867,10 @@ class TradingBotEngine:
             if proposal.sl_price:
                 try:
                     is_buy = (proposal.action == 'buy')
-                    sl_order = await self.hyperliquid.place_stop_loss(
+                    sl_result = await self.trading_api.place_stop_loss(
                         proposal.asset, is_buy, amount, proposal.sl_price
                     )
-                    oids = self.hyperliquid.extract_oids(sl_order)
-                    sl_oid = oids[0] if oids else None
+                    sl_oid = sl_result.order_id if sl_result.success else None
                     self.logger.info(f"Placed SL order @ {proposal.sl_price}")
                 except Exception as e:
                     self.logger.error(f"Failed to place SL: {e}")
