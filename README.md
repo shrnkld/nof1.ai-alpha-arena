@@ -163,6 +163,89 @@ The system can **dynamically switch the active AI model** if:
 - **Multi-Model Support** — Compatible with ChatGPT, DeepSeek, Gemini, Grok, and Claude.
 ---
 
+## ✅ Supported Trading Backends
+
+The bot now supports **multiple blockchain backends**:
+
+### 🏦 **Hyperliquid** (Default)
+- **Type:** Centralized perpetual futures exchange
+- **Features:** Leverage up to 10x, TP/SL orders, funding rates
+- **Assets:** BTC, ETH, and 50+ crypto perpetuals
+- **Setup:** Requires Ethereum private key or mnemonic
+
+### ⚡ **Solana DEX** (New!)
+- **Type:** Decentralized spot trading via Jupiter aggregator
+- **Features:** Best prices across all Solana DEXs, instant swaps
+- **Assets:** SOL, USDC, BONK, JUP, RAY, and 1000+ SPL tokens
+- **Setup:** Requires Solana keypair (base58 private key)
+- **Note:** No leverage, no TP/SL (spot trading only)
+
+### 🔜 **Coming Soon**
+- Ethereum DEX (Uniswap V3)
+- Base L2 (Aerodrome, Uniswap)
+- Arbitrum L2
+
+---
+
+## ⚙️ Configuration
+
+### **Switching Backends**
+
+Edit your `.env` file:
+
+```bash
+# For Hyperliquid (perpetual futures)
+TRADING_BACKEND=hyperliquid
+HYPERLIQUID_PRIVATE_KEY=your_eth_private_key
+
+# For Solana DEX (spot trading)
+TRADING_BACKEND=solana
+SOLANA_PRIVATE_KEY=your_base58_private_key
+SOLANA_RPC_URL=https://api.mainnet-beta.solana.com
+```
+
+### **Solana Setup**
+
+1. **Generate Keypair:**
+   ```bash
+   solana-keygen new --outfile ~/.config/solana/trading-wallet.json
+   ```
+
+2. **Export private key in the format this repo expects (base58 secret key bytes):**
+
+   The Solana CLI stores keypairs as a JSON array on disk. This repo expects a **base58-encoded secret key byte array** which can be loaded with:
+   - `base58.b58decode(SOLANA_PRIVATE_KEY)`
+   - `solders.keypair.Keypair.from_bytes(...)`
+
+   Convert your JSON keypair file to base58:
+   ```bash
+   python - <<'PY'
+   import json
+   import base58
+   from pathlib import Path
+
+   p = Path('~/.config/solana/trading-wallet.json').expanduser()
+   secret = bytes(json.loads(p.read_text()))
+   print(base58.b58encode(secret).decode())
+   PY
+   ```
+
+   Copy the printed base58 string into your `.env` as `SOLANA_PRIVATE_KEY`.
+
+3. **Fund Wallet:**
+   - Send SOL + USDC to your public key
+   - Start with small amounts for testing
+
+4. **Configure `.env`:**
+   ```bash
+   TRADING_BACKEND=solana
+   SOLANA_PRIVATE_KEY=your_base58_key_here
+   SOLANA_NETWORK=mainnet
+   ASSETS=SOL BONK JUP  # Solana tokens
+   ```
+
+---
+
 ## 🔒 Security
 - All keys **AES-256 encrypted** and stored locally  
 - No cloud calls except trading API  
@@ -176,9 +259,39 @@ The system can **dynamically switch the active AI model** if:
 
 ## 🖥️ Installation and Launch
 
+### 🪟 **Windows**
 1. ✅ **Download the latest release** from the [Releases](../../releases).
 2. 📁 **Extract Files**: Unzip the archive to a secure folder.
 3. 🟢 **Run Loader**: Launch `nof1ai_alphaarena.exe` as administrator.
+
+### 🍎 **macOS**
+1. ✅ **Download** `nof1ai-alpha-arena-mac.dmg` from [Releases](../../releases)
+2. 📁 **Install**: Open DMG and drag app to Applications folder
+3. 🟢 **Launch**: Right-click app → Open (first time only)
+4. ⚙️ **Configure**: Set up API keys and trading preferences
+
+### 🐧 **Linux / From Source**
+1. **Clone repository:**
+   ```bash
+   git clone https://github.com/nof1-ai-alpha-arena/nof1.ai-alpha-arena.git
+   cd nof1.ai-alpha-arena
+   ```
+
+2. **Install dependencies:**
+   ```bash
+   pip install -r requirements.txt
+   ```
+
+3. **Configure:**
+   ```bash
+   cp .env.example .env
+   # Edit .env with your API keys
+   ```
+
+4. **Run:**
+   ```bash
+   python main.py
+   ```
 
 > On first run, the bot will prompt to connect API keys, select a model, and set trading limits.
 
